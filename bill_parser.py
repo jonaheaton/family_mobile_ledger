@@ -1,9 +1,12 @@
 # %%
 import pdfplumber, re
+import logging
 from decimal import Decimal
 from pathlib import Path
 from .datatypes import BillTotals
 from datetime import datetime, date
+
+logger = logging.getLogger(__name__)
 
 _MONEY = re.compile(r'\$?(-?\d+\.\d{2})')
 
@@ -59,7 +62,7 @@ def _detect_non_allocatable_voice_lines(text: str) -> list[dict]:
                     'number': phone_number,
                     'reason': reason
                 })
-                print(f"[DEBUG] Detected non-allocatable voice line: {phone_number} - {description}")
+                logger.debug("Detected non-allocatable voice line: %s - %s", phone_number, description)
     
     return non_allocatable
 # %%
@@ -131,21 +134,21 @@ def parse_bill(pdf_path: Path) -> BillTotals:
     
     # Warn about voice line allocation mismatches
     if non_allocatable_lines:
-        print(f"⚠️  VOICE LINE TRANSFER DETECTED:")
-        print(f"   Total voice lines reported: {total_voice_count}")
-        print(f"   Non-allocatable lines (transfers/old numbers): {len(non_allocatable_lines)}")
+        logger.warning("⚠️  VOICE LINE TRANSFER DETECTED:")
+        logger.warning("   Total voice lines reported: %d", total_voice_count)
+        logger.warning("   Non-allocatable lines (transfers/old numbers): %d", len(non_allocatable_lines))
         for line in non_allocatable_lines:
-            print(f"     • {line['number']} - {line['reason']}")
-        print(f"   Billable voice lines for allocation: {billable_voice_count}")
-        print("   Using billable count for cost allocation calculations.")
+            logger.warning("     • %s - %s", line['number'], line['reason'])
+        logger.warning("   Billable voice lines for allocation: %d", billable_voice_count)
+        logger.warning("   Using billable count for cost allocation calculations.")
 
     # -------- Netflix charge --------
     netflix_amounts = [Decimal(m)
                        for m in re.findall(r'Netflix[^\n$]{0,120}?\$(\d+\.\d{2})',
                                            text, re.I)]
     netflix_amt = max(netflix_amounts) if netflix_amounts else Decimal(0)
-    print(f"[DEBUG] Netflix amounts found → {netflix_amounts}")
-    print(f"[DEBUG] Selected netflix_amt = {netflix_amt}")
+    logger.debug("Netflix amounts found: %s", netflix_amounts)
+    logger.debug("Selected netflix_amt = %s", netflix_amt)
 
     # ------------------------------------------------------------------
     # equipment charges – robust section‑based parsing (page 3)
@@ -172,8 +175,7 @@ def parse_bill(pdf_path: Path) -> BillTotals:
         m_after = re.search(r'\n[A-Z][A-Z &]+\s+\$\d+\.\d{2}', equip_page_text[m_equipment_start.end():])
         end_pos = m_equipment_start.end() + (m_after.start() if m_after else len(equip_page_text))
         block = equip_page_text[start_pos:end_pos]
-        print("\n[DEBUG] Extracted EQUIPMENT block (first 300 chars):")
-        print(block[:300].replace("\n", "\\n"))
+        logger.debug("Extracted EQUIPMENT block (first 300 chars): %s", block[:300].replace("\n", "\\n"))
 
     if block:
         current_num: str | None = None
@@ -188,12 +190,12 @@ def parse_bill(pdf_path: Path) -> BillTotals:
             phone_match = re.match(r'\((\d{3})\)\s*(\d{3})-(\d{4})', line)
             if phone_match:
                 current_num = "".join(phone_match.groups())
-                print(f"[DEBUG] Device header line → {current_num}: {line}")
+                logger.debug("Device header line → %s: %s", current_num, line)
                 # Try to capture the first $amount appearing in the header line
                 first_money = re.search(r'\$(\d+\.\d{2})', line)
                 if first_money:
                     equip[current_num] = Decimal(first_money.group(1))
-                    print(f"[DEBUG]  └─ inline amount captured = {equip[current_num]}")
+                    logger.debug("  └─ inline amount captured = %s", equip[current_num])
                 else:
                     equip[current_num] = None
                 continue
@@ -204,7 +206,7 @@ def parse_bill(pdf_path: Path) -> BillTotals:
                 standalone = re.match(r'^\$(\d+\.\d{2})$', line)
                 if standalone:
                     equip[current_num] = Decimal(standalone.group(1))
-                    print(f"[DEBUG]  └─ standalone amount captured = {equip[current_num]}")
+                    logger.debug("  └─ standalone amount captured = %s", equip[current_num])
                     current_num = None  # done with this device
                 # Case 3: promo/credit line – ignore, since net is shown in standalone
                 # You can extend here if future bills omit the standalone amount
@@ -247,8 +249,8 @@ def parse_bill(pdf_path: Path) -> BillTotals:
             amt = Decimal(m.group(4))
             usage[num] = usage.get(num, Decimal(0)) + amt
 
-    print(f"[DEBUG] Usage block length = {len(usage_block)} chars")
-    print(f"[DEBUG] Parsed usage dict: {usage}")
+    logger.debug("Usage block length = %d chars", len(usage_block))
+    logger.debug("Parsed usage dict: %s", usage)
 
     return BillTotals(
         cycle_start=cycle_start,

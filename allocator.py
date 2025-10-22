@@ -1,7 +1,10 @@
+import logging
 from decimal import Decimal, ROUND_HALF_UP
 from collections import defaultdict
 from .datatypes import BillTotals, LedgerRow
 from .config import load_devices, adults_by_family
+
+logger = logging.getLogger(__name__)
 
 def allocate(bill: BillTotals) -> list[LedgerRow]:
     devices = load_devices()
@@ -90,12 +93,12 @@ def allocate(bill: BillTotals) -> list[LedgerRow]:
     # Validation: check that total allocated matches bill total
     total_allocated = sum(row.amount for row in rows)
     if abs(total_allocated - bill.total_due) > Decimal('0.01'):  # Allow for small rounding differences
-        print("🚨 WARNING: ALLOCATION MISMATCH DETECTED!")
-        print(f"   Bill total due: ${bill.total_due}")
-        print(f"   Total allocated: ${total_allocated}")
-        print(f"   Difference: ${bill.total_due - total_allocated}")
-        print("   This indicates missing charges or parsing errors in the bill.")
-        print("   Please review the bill parsing and allocation logic.")
+        logger.warning("🚨 WARNING: ALLOCATION MISMATCH DETECTED!")
+        logger.warning("   Bill total due: $%s", bill.total_due)
+        logger.warning("   Total allocated: $%s", total_allocated)
+        logger.warning("   Difference: $%s", bill.total_due - total_allocated)
+        logger.warning("   This indicates missing charges or parsing errors in the bill.")
+        logger.warning("   Please review the bill parsing and allocation logic.")
     
     return rows
 

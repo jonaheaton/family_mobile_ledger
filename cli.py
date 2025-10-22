@@ -13,7 +13,11 @@ from family_mobile_ledger.datatypes import LedgerRow
 DEFAULT_LEDGER_LOCATION = Path('expenses.csv')
 
 # Set up logging
-logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(message)s',  # Simpler format for user-facing output
+    handlers=[logging.StreamHandler()]
+)
 logger = logging.getLogger(__name__)
 
 def calculate_family_balances(ledger: List[LedgerRow]) -> Dict[str, Decimal]:
