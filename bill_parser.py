@@ -13,6 +13,77 @@ _MONEY = re.compile(r'\$?(-?\d+\.\d{2})')
 def _to_money(s: str) -> Decimal:
     return Decimal(_MONEY.search(s).group(1))
 
+def _parse_dates(text: str) -> dict[str, date]:
+    """
+    Extract billing dates from bill text.
+
+    Args:
+        text: Full text extracted from PDF bill
+
+    Returns:
+        Dictionary with keys: 'issue_date', 'cycle_start', 'cycle_end'
+
+    Raises:
+        ValueError: If required date patterns cannot be found
+    """
+    # Primary pattern: "Bill issue date Mar 03, 2025"
+    issue_match = re.search(
+        r'Bill issue date[:\s]*([A-Za-z]{3}\s+\d{1,2},\s+\d{4})',
+        text,
+        re.IGNORECASE,
+    )
+
+    # Fallback pattern: "Your bill is due by Mar 24, 2025."
+    if not issue_match:
+        issue_match = re.search(
+            r'Your bill is due by\s+([A-Za-z]{3}\s+\d{1,2},\s+\d{4})',
+            text,
+            re.IGNORECASE,
+        )
+
+    if not issue_match:
+        raise ValueError("Could not find bill issue or due date")
+
+    issue_date: date = datetime.strptime(issue_match.group(1), "%b %d, %Y").date()
+
+    # Cycle window: look for the explicit "bill period" phrase first
+    # Updated to support both single and double digit days (e.g., "Mar 4" or "Mar 04")
+    cycle_match = re.search(
+        r'bill period\s+([A-Za-z]{3}\s+\d{1,2})\s*[-–]\s*([A-Za-z]{3}\s+\d{1,2})',
+        text, re.I)
+    if not cycle_match:
+        cycle_match = re.search(
+            r'(?:between\s+)?([A-Za-z]{3}\s+\d{1,2})\s*[-–]\s*([A-Za-z]{3}\s+\d{1,2})',
+            text, re.I)
+
+    if cycle_match:
+        start_str, end_str = cycle_match.groups()
+        cycle_start = datetime.strptime(f"{start_str} {issue_date.year}", "%b %d %Y").date()
+        cycle_end = datetime.strptime(f"{end_str} {issue_date.year}", "%b %d %Y").date()
+
+        # Handle year wraparound (December to January)
+        # If cycle_end < cycle_start, we crossed a year boundary
+        if cycle_end < cycle_start:
+            # If issue_date is in January and cycle starts in Dec,
+            # cycle_start should be previous year
+            if issue_date.month == 1:
+                cycle_start = datetime.strptime(f"{start_str} {issue_date.year - 1}", "%b %d %Y").date()
+            else:
+                # Otherwise cycle_end is in next year
+                cycle_end = datetime.strptime(f"{end_str} {issue_date.year + 1}", "%b %d %Y").date()
+    else:
+        # Fallback: treat cycle_end as issue_date, assume 1‑month cycle
+        from datetime import timedelta
+        cycle_end = issue_date
+        cycle_start = (issue_date.replace(day=1)  # first of this month
+                       - timedelta(days=1)).replace(day=4)  # approx 4th of prev month
+
+    return {
+        'issue_date': issue_date,
+        'cycle_start': cycle_start,
+        'cycle_end': cycle_end
+    }
+
 def _detect_non_allocatable_voice_lines(text: str) -> list[dict]:
     """
     Detect voice lines that shouldn't be allocated (e.g., old numbers during transfers).
@@ -73,49 +144,10 @@ def parse_bill(pdf_path: Path) -> BillTotals:
             text += page.extract_text() + "\n"
 
     # -------- basic dates & totals --------
-    # Primary pattern: "Bill issue date Mar 03, 2025"
-    issue_match = re.search(
-        r'Bill issue date[:\s]*([A-Za-z]{3}\s+\d{1,2},\s+\d{4})',
-        text,
-        re.IGNORECASE,
-    )
-
-    # Fallback pattern: "Your bill is due by Mar 24, 2025."
-    if not issue_match:
-        issue_match = re.search(
-            r'Your bill is due by\s+([A-Za-z]{3}\s+\d{1,2},\s+\d{4})',
-            text,
-            re.IGNORECASE,
-        )
-
-    if not issue_match:
-        raise ValueError("Could not find bill issue or due date")
-
-    issue_date: date = datetime.strptime(issue_match.group(1), "%b %d, %Y").date()
-
-    # Cycle window: look for the explicit “bill period” phrase first
-    cycle_match = re.search(
-        r'bill period\s+([A-Za-z]{3}\s+\d{2})\s*[-–]\s*([A-Za-z]{3}\s+\d{2})',
-        text, re.I)
-    if not cycle_match:
-        cycle_match = re.search(
-            r'(?:between\s+)?([A-Za-z]{3}\s+\d{2})\s*[-–]\s*([A-Za-z]{3}\s+\d{2})',
-            text, re.I)
-
-    if cycle_match:
-        start_str, end_str = cycle_match.groups()
-        cycle_start = datetime.strptime(f"{start_str} {issue_date.year}", "%b %d %Y").date()
-        cycle_end   = datetime.strptime(f"{end_str} {issue_date.year}", "%b %d %Y").date()
-        
-        # Handle year wraparound (December to January)
-        if cycle_end < cycle_start:
-            cycle_end = datetime.strptime(f"{end_str} {issue_date.year + 1}", "%b %d %Y").date()
-    else:
-        # Fallback: treat cycle_end as issue_date, assume 1‑month cycle
-        cycle_end = issue_date
-        from datetime import timedelta
-        cycle_start = (issue_date.replace(day=1)  # first of this month
-                       - timedelta(days=1)).replace(day=4)  # approx 4th of prev month
+    dates = _parse_dates(text)
+    issue_date = dates['issue_date']
+    cycle_start = dates['cycle_start']
+    cycle_end = dates['cycle_end']
 
     total_due_match = re.search(r'TOTAL DUE\s*\$?(\d+\.\d{2})', text)
     if not total_due_match:
